@@ -68,7 +68,11 @@ class StaffView @JvmOverloads constructor(
         }
     }
 
-    // 計算音符在高音譜上的位置（最低線 E4 = step 0）
+    // 計算音符在「大譜表」上的絕對位置（以高音譜最低線 E4 = step 0 為基準）
+    // 每升一個字母音 step +1；每個八度 = 7 steps
+    //   例：C4 = -2（中央 C）、A5 = 10、E3 = -7、E2 = -14
+    // ★ 修改：高音譜、低音譜的音現在共用這一個座標，不再分 trebleStep / bassStep，
+    //         因為低音譜底線 G2 剛好就在 step -12，位置本來就是連續的
     private fun trebleStep(note: Note): Int {
         val noteNames = listOf("C","D","E","F","G","A","B")
         val name = note.name.dropLast(1)
@@ -76,16 +80,6 @@ class StaffView @JvmOverloads constructor(
         val noteIdx = noteNames.indexOf(name)
         val stepsFromC0 = octave * 7 + noteIdx
         return stepsFromC0 - 30  // E4 的 stepsFromC0 = 4*7+2 = 30
-    }
-
-    // 計算音符在低音譜上的位置（最低線 G2 = step 0）
-    private fun bassStep(note: Note): Int {
-        val noteNames = listOf("C","D","E","F","G","A","B")
-        val name = note.name.dropLast(1)
-        val octave = note.name.last().digitToInt()
-        val noteIdx = noteNames.indexOf(name)
-        val stepsFromC0 = octave * 7 + noteIdx
-        return stepsFromC0 - 18  // G2 的 stepsFromC0 = 2*7+4 = 18
     }
 
     // ★ 新增：點擊開關按鈕
@@ -223,58 +217,52 @@ class StaffView @JvmOverloads constructor(
         // 把「畫一顆音符」寫成一個函式，1st / 2nd 兩組共同呼叫
         // 千萬注意：
         //   1. 這個函式只吃「顏色 / 位置 / 狀態」，不改 noteStates 裡的值
+        // ★ 修改：位置改成用「大譜表絕對 step（tStep，E4 = 0）」，
+        //         不再傳 staffBottomForThisNote / yOffset / isTreble。
+        //         這樣音符的 Y 和加線都用同一個座標算，不會再對不上。
         fun drawOneNote(
             noteX: Float,                 // 這顆音符的 X 座標（兩組都事先算好再丟進來）
-            step: Int,                    // 這顆音符相對於該譜表底線的「音階 step」
-            staffBottomForThisNote: Float,// 這顆音符所屬譜表的「底線 Y」（高音或低音）
+            tStep: Int,                   // 這顆音符在大譜表上的絕對 step（E4 = 0，每個八度 = 7）
             state: NoteState,             // 這顆的狀態：DEFAULT / CORRECT / WRONG
             noteColor: Int,               // 這顆要用什麼顏色畫（呼叫者決定）
-            label: String,                // 要顯示在下面的文字（音名或別的）
-            yOffset: Float,                // 額外 Y 位移（1st = 0；2nd = secondSetOffsetY）
-            isTreble: Boolean        // ★★★ 新增：告訴這個函式是高音還是低音 ★★★
-
+            label: String                 // 要顯示在旁邊的文字（音名或別的）
         ) {
             // 半徑跟 lineSpacing 綁在一起，放大縮小螢幕時會跟著變
             val r = lineSpacing * (2f / 3f)   // ≈ 0.6667 * lineSpacing
 
             // =======================
-            // 1. 畫加線（高於/低於五線）
+            // 1. 畫加線（高於高音譜 / 中央 C / 低於低音譜）
             // =======================
-            // ★★★ 注意：這邊用的是 step / staffBottomForThisNote / yOffset，
-            //      所以 1st / 2nd 的「加線位置」跟音符位置完全一致，不會飄掉
-            if (!isTreble && step < 0) {// 1. 高音譜「上方」出界（step > 8 = 高於 F5）
-                var s = -2
-                while (s >= step) {
-                    val ly = staffBottomForThisNote - s * halfSp + yOffset
-                    canvas.drawLine(
-                        noteX - r * 1.6f,ly,noteX + r * 1.6f,ly,ledgerPaint
-                    )
-                    s -= 2
-                }
-            }
-            if (isTreble && step > 8) {// 2. 低音譜「下方」出界（step < 0 = 低於 G2）
+            // ★ 修改：全部用 tStep 判斷。五線所在的 step：
+            //     高音譜線 = 0,2,4,6,8；低音譜線 = -12,-10,-8,-6,-4
+            //     高音譜上方加線 = 10,12,14...；中央 C 加線 = -2；低音譜下方加線 = -14,-16,-18...
+            if (tStep >= 10) {
                 var s = 10
-                while (s <= step) {
-                    val ly = staffBottomForThisNote - s * halfSp + yOffset
-                    canvas.drawLine(
-                        noteX - r * 1.6f,ly,noteX + r * 1.6f,ly,ledgerPaint
-                    )
+                while (s <= tStep) {
+                    val ly = staffBottom - s * halfSp
+                    canvas.drawLine(noteX - r * 1.6f, ly, noteX + r * 1.6f, ly, ledgerPaint)
                     s += 2
                 }
             }
-            // 3. 剛好是 C4， step = -2（E4 底線下兩格）
-            if (isTreble && step == -2) {
-                val ly = staffBottom + 2 * halfSp      // 直接用高音譜的 staffBottom，不靠 staffBottomForThisNote
+            if (tStep == -2) {   // 中央 C（C4）：高音譜與低音譜中間那一條加線
+                val ly = staffBottom - (-2) * halfSp
                 canvas.drawLine(noteX - r * 1.6f, ly, noteX + r * 1.6f, ly, ledgerPaint)
+            }
+            if (tStep <= -14) {
+                var s = -14
+                while (s >= tStep) {
+                    val ly = staffBottom - s * halfSp
+                    canvas.drawLine(noteX - r * 1.6f, ly, noteX + r * 1.6f, ly, ledgerPaint)
+                    s -= 2
+                }
             }
 
             // =======================
             // 2. 算出這顆音符真正要畫的 Y
             // =======================
-            // staffBottomForThisNote：高音或低音譜底線
-            // step：這顆音符相對底線往上幾個 diatonic step
-            // yOffset：整排再往上/下平移一段
-            val noteY = staffBottomForThisNote - step * halfSp + yOffset
+            // staffBottom：高音譜最低線（E4）的 Y
+            // tStep：這顆音符相對 E4 往上幾個 diatonic step
+            val noteY = staffBottom - tStep * halfSp
 
             // =======================
             // 3. 準備畫筆（符頭 + 符尾）
@@ -362,10 +350,8 @@ class StaffView @JvmOverloads constructor(
         //     WRONG   → 紅色 (colorWrong)
         // ★★★ 千萬不要把 DEFAULT 改成 colorDefault2，不然整排會變藍
         notes.forEachIndexed { idx, note ->
-            // 1. 根據 midiActual 決定這顆音要畫在高音譜或低音譜
-            val step = if (note.midiActual >= 60) trebleStep(note) else bassStep(note)
-            val currentStaffBottom = if (note.midiActual >= 60) staffBottom else bassBottom
-            val isTreble = note.midiActual >= 60   // ★ 加這行
+            // 1. 這顆音在大譜表上的絕對位置（E4 = 0）
+            val tStep = trebleStep(note)
 
             // 2. 水平方向位置：所有 set 共用同一個 noteX，才會對齊
             val noteX = if (notes.size == 1) {
@@ -384,22 +370,18 @@ class StaffView @JvmOverloads constructor(
                 NoteState.DEFAULT -> colorDefault   // 未答 → 金色（只在第一組用）
             }
 
-            // 5. 呼叫通用畫 note 函式，yOffset = 0f 表示「原本那排」
+            // 5. 呼叫通用畫 note 函式
             drawOneNote(
-                //canvas = canvas,
                 noteX = noteX,
-                step = step,
-                staffBottomForThisNote = currentStaffBottom,
+                tStep = tStep,
                 state = state,
                 noteColor = noteColor,
-                label = note.name,  // 第一組顯示原本音名
-                yOffset = 0f,      // ★★★ 第一組絕對不要改這個（0 就是原始高度）
-                isTreble = isTreble 
+                label = note.name   // 第一組顯示原本音名
             )
         }
 
         // ==========================================================
-        // =============== 第二組音符（偏移＋藍色） ==================
+        // =============== 第二組音符（低八度＋藍色） ================
         // ==========================================================
         // ★★★ 顏色規則：
         //     DEFAULT → 藍色 (colorDefault2)
@@ -407,15 +389,12 @@ class StaffView @JvmOverloads constructor(
         //     WRONG   → 紅色 (colorWrong)
         // ★★★ 注意：這裡只改「看起來的顏色」，完全不改 noteStates 的值
         notes.forEachIndexed { idx, note ->
-            // 1. 一樣用原始 note 的 midiActual 決定高音/低音譜
-            val step = if (note.midiActual >= 60) trebleStep(note) else bassStep(note)
-            val isTreble = note.midiActual >= 60
-            // ★★★ 關鍵修正：把 offset 加到 staffBottom 上，而不是用 yOffset ★★★
-            val currentStaffBottom = if (isTreble) {
-                staffBottom + lineSpacing * 4f    // ← 整個高音譜底線往下移 4 格
-            } else {
-                bassBottom + lineSpacing * 4f
-            }
+            // 1. ★★★ 關鍵修正（BUG FIX）★★★
+            //    一個八度 = 7 個 diatonic step（C D E F G A B），
+            //    舊版是往下移 4 * lineSpacing = 8 個 step，多了 1 格，
+            //    變成相隔「九度」（例如 A5 的下面畫成 G4 的位置卻標 A4）。
+            //    現在改成正好 -7 step，才是真正低一個八度。
+            val tStep = trebleStep(note) - 7
 
             // 2. 水平位置跟第一組完全相同，這樣兩組會垂直對齊
             val noteX = if (notes.size == 1) {
@@ -434,21 +413,17 @@ class StaffView @JvmOverloads constructor(
                 NoteState.DEFAULT -> colorDefault2  // 未答 → 這排才用藍色
             }
             
-            // ★★★ 這一行就是你要的：同一顆 note，但 octave-1 ★★★
+            // ★★★ 同一顆 note，但 octave-1 ★★★
             val pitch = note.name.dropLast(1)               // "D4" → "D"
             val octave = note.name.last().digitToInt()      // 4
             val labelB = pitch + (octave - 1).toString()     // "D3"
-            // 5. 呼叫通用畫 note 函式，這次 yOffset = secondSetOffsetY
+            // 5. 呼叫通用畫 note 函式
             drawOneNote(
-                //canvas = canvas,
                 noteX = noteX,
-                step = step,
-                staffBottomForThisNote = currentStaffBottom,
+                tStep = tStep,
                 state = state,
                 noteColor = noteColor,
-                label = labelB,           // 你要改成別的字（例如「+8」）也在這裡改
-                yOffset = 0f,    // ★★★ 這裡改成 0f，因為 offset 已經在 staffBottom 裡了
-                isTreble = isTreble 
+                label = labelB
             )
         }
 
